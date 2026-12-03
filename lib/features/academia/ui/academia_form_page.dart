@@ -6,6 +6,7 @@ import '../../../core/localizacao/localizacao_service.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/ui/crud_view.dart';
 import '../cubit/academia_cubit.dart';
+import 'buscar_academias_sheet.dart';
 
 /// Cadastro e edição de academia, com a localização atual do aparelho.
 class AcademiaFormPage extends StatefulWidget {
@@ -52,6 +53,17 @@ class _AcademiaFormPageState extends State<AcademiaFormPage> {
     } finally {
       if (mounted) setState(() => _buscandoGps = false);
     }
+  }
+
+  Future<void> _buscarPorPerto() async {
+    final escolhida = await buscarAcademiasPorPerto(context);
+    if (escolhida == null || !mounted) return;
+    setState(() {
+      _nome.text = escolhida.nome;
+      _endereco.text = escolhida.endereco ?? '';
+      _posicao = escolhida.posicao;
+      _erroGps = null;
+    });
   }
 
   Future<void> _salvar() async {
@@ -104,6 +116,23 @@ class _AcademiaFormPageState extends State<AcademiaFormPage> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          FilledButton.tonalIcon(
+            style: FilledButton.styleFrom(
+              backgroundColor: AppCores.laranjaSuave,
+              foregroundColor: AppCores.texto,
+            ),
+            onPressed: _buscarPorPerto,
+            icon: const Icon(Icons.travel_explore),
+            label: const Text('Buscar academias por perto'),
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(4, 6, 4, 16),
+            child: Text(
+              'Escolha uma academia real do mapa (precisa de internet) '
+              'ou preencha abaixo.',
+              style: TextStyle(color: AppCores.textoSecundario, fontSize: 13),
+            ),
+          ),
           TextField(
             controller: _nome,
             textCapitalization: TextCapitalization.words,

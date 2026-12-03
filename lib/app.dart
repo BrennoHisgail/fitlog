@@ -4,6 +4,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'core/conexao/conexao_cubit.dart';
 import 'core/database/app_database.dart';
 import 'core/fotos/foto_service.dart';
+import 'core/localizacao/busca_academias_service.dart';
 import 'core/localizacao/localizacao_service.dart';
 import 'core/sync/remote_gateway.dart';
 import 'core/sync/sync_cubit.dart';
@@ -31,11 +32,13 @@ class FitLogApp extends StatelessWidget {
     required this.remoteGateway,
     this.localizacao,
     this.fotos,
+    this.buscaAcademias,
   });
 
   /// Recursos nativos; os testes passam versões falsas.
   final LocalizacaoService? localizacao;
   final FotoService? fotos;
+  final BuscaAcademiasService? buscaAcademias;
 
   final AppDatabase database;
   final AuthRepository authRepository;
@@ -49,6 +52,9 @@ class FitLogApp extends StatelessWidget {
         RepositoryProvider.value(value: authRepository),
         RepositoryProvider<LocalizacaoService>(
           create: (_) => localizacao ?? GeolocatorLocalizacaoService(),
+        ),
+        RepositoryProvider<BuscaAcademiasService>(
+          create: (_) => buscaAcademias ?? OpenStreetMapBuscaAcademias(),
         ),
         RepositoryProvider.value(value: remoteGateway),
         RepositoryProvider<FotoService>(
