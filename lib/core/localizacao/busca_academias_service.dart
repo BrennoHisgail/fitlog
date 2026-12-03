@@ -38,20 +38,70 @@ abstract class BuscaAcademiasService {
   });
 }
 
-/// Usa o OpenStreetMap (API Overpass): gratuito e sem chave.
+/// Usa dados do OpenStreetMap: gratuitos e sem chave. Consulta o Photon
+/// (Komoot) e, se ele falhar, a API Overpass.
 class OpenStreetMapBuscaAcademias implements BuscaAcademiasService {
   OpenStreetMapBuscaAcademias({http.Client? cliente})
     : _cliente = cliente ?? http.Client();
 
   final http.Client _cliente;
 
-  static final _url = Uri.parse('https://overpass-api.de/api/interpreter');
+  static const _cabecalhos = {'User-Agent': 'FitLog/1.0 (app academico)'};
+  static const _semInternet = BuscaAcademiasFalha(
+    'Sem internet. A busca precisa de conexão; '
+    'você ainda pode cadastrar a academia manualmente.',
+  );
 
   @override
   Future<List<AcademiaEncontrada>> buscar(
     Coordenada centro, {
     int raioMetros = 2000,
   }) async {
+    for (final fonte in [_photon, _overpass]) {
+      try {
+        return await fonte(centro, raioMetros);
+      } on SocketException {
+        throw _semInternet;
+      } on http.ClientException {
+        throw _semInternet;
+      } catch (_) {
+        // Serviço fora do ar ou lento: tenta o próximo.
+      }
+    }
+    throw const BuscaAcademiasFalha(
+      'O serviço de mapas está indisponível. Tente de novo em instantes.',
+    );
+  }
+
+  Future<List<AcademiaEncontrada>> _photon(
+    Coordenada centro,
+    int raioMetros,
+  ) async {
+    final url = Uri.https('photon.komoot.io', '/reverse', {
+      'lat': '${centro.latitude}',
+      'lon': '${centro.longitude}',
+      'radius': '${raioMetros / 1000}',
+      'limit': '40',
+      'osm_tag': [
+        'leisure:fitness_centre',
+        'amenity:gym',
+        'leisure:sports_centre',
+      ],
+    });
+    final resposta = await _cliente
+        .get(url, headers: _cabecalhos)
+        .timeout(const Duration(seconds: 12));
+    if (resposta.statusCode != 200) {
+      throw HttpException('Photon ${resposta.statusCode}');
+    }
+    final json = jsonDecode(utf8.decode(resposta.bodyBytes));
+    return lerPhoton(json as Map<String, dynamic>, centro);
+  }
+
+  Future<List<AcademiaEncontrada>> _overpass(
+    Coordenada centro,
+    int raioMetros,
+  ) async {
     final perto = '(around:$raioMetros,${centro.latitude},${centro.longitude})';
     final consulta =
         '[out:json][timeout:20];'
@@ -62,38 +112,58 @@ class OpenStreetMapBuscaAcademias implements BuscaAcademiasService {
         ');'
         'out center tags 60;';
 
-    final http.Response resposta;
-    try {
-      resposta = await _cliente
-          .post(
-            _url,
-            headers: {'User-Agent': 'FitLog/1.0 (app academico)'},
-            body: {'data': consulta},
-          )
-          .timeout(const Duration(seconds: 25));
-    } on SocketException {
-      throw const BuscaAcademiasFalha(
-        'Sem internet. A busca precisa de conexão; '
-        'você ainda pode cadastrar a academia manualmente.',
-      );
-    } on TimeoutException {
-      throw const BuscaAcademiasFalha(
-        'O mapa demorou para responder. Tente de novo.',
-      );
-    } on http.ClientException {
-      throw const BuscaAcademiasFalha(
-        'Sem internet. A busca precisa de conexão; '
-        'você ainda pode cadastrar a academia manualmente.',
-      );
-    }
+    final resposta = await _cliente
+        .post(
+          Uri.parse('https://overpass-api.de/api/interpreter'),
+          headers: _cabecalhos,
+          body: {'data': consulta},
+        )
+        .timeout(const Duration(seconds: 20));
     if (resposta.statusCode != 200) {
-      throw const BuscaAcademiasFalha(
-        'O serviço de mapas está ocupado. Tente de novo em instantes.',
-      );
+      throw HttpException('Overpass ${resposta.statusCode}');
     }
-
     final json = jsonDecode(utf8.decode(resposta.bodyBytes));
     return lerResposta(json as Map<String, dynamic>, centro);
+  }
+
+  /// Converte a resposta do Photon (GeoJSON). Separado para poder ser testado.
+  static List<AcademiaEncontrada> lerPhoton(
+    Map<String, dynamic> json,
+    Coordenada centro,
+  ) {
+    final resultado = <AcademiaEncontrada>[];
+    final vistos = <String>{};
+    for (final f in (json['features'] as List? ?? const [])) {
+      final props =
+          ((f as Map)['properties'] as Map?)?.cast<String, dynamic>() ??
+          const {};
+      final nome = (props['name'] as String?)?.trim();
+      final coords = (f['geometry'] as Map?)?['coordinates'] as List?;
+      if (nome == null || nome.isEmpty || coords == null) continue;
+      final posicao = (
+        latitude: (coords[1] as num).toDouble(),
+        longitude: (coords[0] as num).toDouble(),
+      );
+      if (!vistos.add(
+        '${nome.toLowerCase()}|${posicao.latitude.toStringAsFixed(3)}',
+      )) {
+        continue;
+      }
+      resultado.add(
+        AcademiaEncontrada(
+          nome: nome,
+          endereco: _montarEndereco(
+            rua: props['street'] as String?,
+            numero: props['housenumber'] as String?,
+            bairro: (props['district'] ?? props['locality']) as String?,
+          ),
+          posicao: posicao,
+          distanciaMetros: LocalizacaoService.distancia(centro, posicao),
+        ),
+      );
+    }
+    resultado.sort((a, b) => a.distanciaMetros.compareTo(b.distanciaMetros));
+    return resultado.take(30).toList();
   }
 
   /// Converte a resposta do Overpass. Separado para poder ser testado.
@@ -134,14 +204,18 @@ class OpenStreetMapBuscaAcademias implements BuscaAcademiasService {
     return resultado.take(30).toList();
   }
 
-  static String? _endereco(Map<String, dynamic> tags) {
-    final rua = tags['addr:street'] as String?;
+  static String? _endereco(Map<String, dynamic> tags) => _montarEndereco(
+    rua: tags['addr:street'] as String?,
+    numero: tags['addr:housenumber'] as String?,
+    bairro: tags['addr:suburb'] as String?,
+  );
+
+  static String? _montarEndereco({
+    String? rua,
+    String? numero,
+    String? bairro,
+  }) {
     if (rua == null) return null;
-    final numero = tags['addr:housenumber'] as String?;
-    final bairro = tags['addr:suburb'] as String?;
-    return [
-      numero == null ? rua : '$rua, $numero',
-      ?bairro,
-    ].join(' - ');
+    return [numero == null ? rua : '$rua, $numero', ?bairro].join(' - ');
   }
 }

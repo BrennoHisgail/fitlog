@@ -46,6 +46,39 @@ void main() {
     expect(lista.last.posicao.latitude, -27.6054);
   });
 
+  test('lê academias do Photon (GeoJSON)', () {
+    final lista = OpenStreetMapBuscaAcademias.lerPhoton({
+      'features': [
+        {
+          'properties': {
+            'name': 'Fitness Point',
+            'street': 'Rodovia Virgílio Várzea',
+            'district': 'Saco Grande',
+          },
+          'geometry': {
+            'coordinates': [-48.5480, -27.5974],
+          },
+        },
+        {
+          'properties': {'name': 'Academia GO!'},
+          'geometry': {
+            'coordinates': [-48.5480, -27.5964],
+          },
+        },
+        {
+          'properties': <String, dynamic>{},
+          'geometry': {
+            'coordinates': [-48.5480, -27.5960],
+          },
+        },
+      ],
+    }, centro);
+
+    expect(lista.map((a) => a.nome), ['Academia GO!', 'Fitness Point']);
+    expect(lista.last.endereco, 'Rodovia Virgílio Várzea - Saco Grande');
+    expect(lista.last.posicao.longitude, -48.5480);
+  });
+
   test('resposta vazia vira lista vazia', () {
     expect(OpenStreetMapBuscaAcademias.lerResposta({}, centro), isEmpty);
   });
